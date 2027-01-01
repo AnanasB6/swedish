@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мої шведські слова</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef4f9;--card:#fff;--ink:#10263a;--blue:#006aa7;--sun:#fecc02;--line:#c9d8e5}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1b28;--card:#152838;--ink:#eaf2f8;--line:#2d475c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+header{background:var(--blue);color:#fff;padding:18px 16px;border-bottom:6px solid var(--sun)}
+h1{margin:0;font-size:22px}
+main{max-width:640px;margin:auto;padding:16px}
+input,textarea,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--card)}
+input,textarea{width:100%;margin-bottom:10px}
+button{cursor:pointer}
+.main{background:var(--sun);border-color:var(--sun);color:#10263a;font-weight:600}
+nav{display:flex;gap:8px;margin-bottom:14px}
+nav button{flex:1}
+nav .on{background:var(--blue);color:#fff}
+ul{list-style:none;padding:0}
+li{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+li button{padding:4px 10px}
+#msg{font-weight:600;white-space:pre-line}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Мої шведські слова</h1></header>
+<main>
+<p id="msg" role="status"></p>
+
+<section id="login" hidden>
+  <input id="email" type="email" placeholder="Email" autocomplete="username">
+  <input id="pass" type="password" placeholder="Пароль" autocomplete="current-password">
+  <button class="main" id="enter">Увійти</button>
+</section>
+
+<section id="app" hidden>
+  <nav>
+    <button id="tabAdd" class="on">Додати</button>
+    <button id="tabDict">Словник</button>
+    <button id="exit">Вийти</button>
+  </nav>
+
+  <div id="add">
+    <textarea id="text" rows="9" placeholder="Один запис на рядок:
+hund - собака
+tycka om - подобатися"></textarea>
+    <input id="topic" placeholder="Тема для всього списку (необов’язково)">
+    <button id="check">Перевірити список</button>
+    <button id="save" class="main" hidden>Зберегти</button>
+    <ul id="preview"></ul>
+  </div>
+
+  <div id="dict" hidden>
+    <p id="count"></p>
+    <input id="search" placeholder="Пошук шведською або українською">
+    <ul id="list"></ul>
+  </div>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const say = t => $('msg').textContent = t;
+if (!window.supabase) say('Не вдалося завантажити бібліотеку. Перевір інтернет і онови сторінку.');
+
+const db = supabase.createClient(
+  'https://blkobvailssgvkkvqruy.supabase.co',
+  'sb_publishable_upEtUVnOPuUvPEFzWDqpjw_BrZ-9hqj'
+);
+
+let words = [], ready = [], loaded = false;
+const clean = s => s.trim().replace(/\s+/g, ' ');
+const key = s => clean(s).toLowerCase();
+
+function show(inside) {
+  $('login').hidden = inside;
+  $('app').hidden = !inside;
+}
+
+async function load() {
+  loaded = false;
+  say('Завантажую слова…');
+  const all = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from('words')
+      .select('id,word,translation,topics')
+      .order('id', { ascending: false })
+      .range(from, from + 999);
+    if (error) return say('Не вдалося завантажити: ' + error.message);
+    all.push(...data);
+    if (data.length < 1000) break;
+  }
+  words = all;
+  loaded = true;
+  say('');
+  render();
+}
+
+function row(text) {
+  const li = document.createElement('li');
+  const span = document.createElement('span');
+  span.textContent = text;
+  li.append(span);
+  return li;
+}
+
+function render() {
+  const q = key($('search').value);
+  const found = words.filter(w => key(w.word).includes(q) || key(w.translation).includes(q));
+  $('count').textContent = 'Усього в базі: ' + words.length +
+    (q ? '. Знайдено: ' + found.length : '') +
+    (found.length > 200 ? '. Показано перші 200.' : '');
+  $('list').replaceChildren(...found.slice(0, 200).map(w => {
+    const li = row(w.word + ' — ' + w.translation);
+    const del = document.createElement('button');
+    del.textContent = '✕';
+    del.setAttribute('aria-label', 'Видалити');
+    del.onclick = async () => {
+      if (del.textContent === '✕') return del.textContent = 'Видалити?';
+      const { error } = await db.from('words').delete().eq('id', w.id);
+      if (error) return say(error.message);
+      words = words.filter(x => x.id !== w.id);
+      render();
+    };
+    li.append(del);
+    return li;
+  }));
+}
+
+function reset() {
+  ready = [];
+  $('save').hidden = true;
+  $('preview').replaceChildren();
+}
+
+$('text').oninput = $('topic').oninput = reset;
+
+$('check').onclick = () => {
+  reset();
+  if (!loaded) return say('Слова ще не завантажені. Зачекай або онови сторінку.');
+  const pairs = new Set(words.map(w => key(w.word) + '|' + key(w.translation)));
+  const known = new Set(words.map(w => key(w.word)));
+  const topic = clean($('topic').value);
+  let skipped = 0, bad = 0;
+  const lines = [];
+  for (const line of $('text').value.split('\n')) {
+    if (!line.trim()) continue;
+    const m = line.match(/^(.+?)(?:\s+-\s+|\s*[–—=\t]\s*)(.+)$/);
+    if (!m) { bad++; lines.push('Немає роздільника: ' + line); continue; }
+    const word = clean(m[1]), translation = clean(m[2]);
+    const pair = key(word) + '|' + key(translation);
+    if (pairs.has(pair)) { skipped++; lines.push('Повтор: ' + word); continue; }
+    lines.push((known.has(key(word)) ? 'Нове значення: ' : 'Нове: ') + word + ' — ' + translation);
+    pairs.add(pair);
+    known.add(key(word));
+    const type = /[.!?]$/.test(word) ? 'речення' : word.includes(' ') ? 'вираз' : 'слово';
+    ready.push({ word, translation, type, topics: topic ? [topic] : [] });
+  }
+  $('preview').replaceChildren(...lines.map(row));
+  say('До запису: ' + ready.length + '. Повторів: ' + skipped + '. Помилок: ' + bad + '.');
+  $('save').hidden = !ready.length;
+};
+
+$('save').onclick = async () => {
+  $('save').disabled = true;
+  let saved = 0, problem = '';
+  for (let i = 0; i < ready.length; i += 500) {
+    const part = ready.slice(i, i + 500);
+    const { error } = await db.from('words').insert(part);
+    if (error) { problem = error.message; break; }
+    saved += part.length;
+  }
+  $('save').disabled = false;
+  reset();
+  await load();
+  if (problem) return say('Записано: ' + saved + '. Помилка: ' + problem + '\nСписок залишився в полі, перевір його ще раз.');
+  $('text').value = '';
+  say('Записано: ' + saved);
+};
+
+$('enter').onclick = async () => {
+  say('Входжу…');
+  const { error } = await db.auth.signInWithPassword({
+    email: $('email').value.trim(), password: $('pass').value
+  });
+  if (error) return say('Не вдалося увійти: ' + error.message);
+  $('pass').value = '';
+  show(true);
+  load();
+};
+
+$('exit').onclick = async () => {
+  await db.auth.signOut();
+  words = [];
+  loaded = false;
+  reset();
+  render();
+  say('');
+  show(false);
+};
+
+function tab(dict) {
+  $('add').hidden = dict;
+  $('dict').hidden = !dict;
+  $('tabAdd').classList.toggle('on', !dict);
+  $('tabDict').classList.toggle('on', dict);
+}
+$('tabAdd').onclick = () => tab(false);
+$('tabDict').onclick = () => tab(true);
+$('search').oninput = render;
+
+db.auth.getSession().then(({ data }) => {
+  show(!!data.session);
+  if (data.session) load();
+});
+</script>
+</body>
+</html>
